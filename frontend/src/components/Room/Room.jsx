@@ -3,9 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import styles from './Room.module.css';
 import { socket } from '../../socket';
 import { PageHeader } from '../PageHeader/PageHeader';
+import { WatchParty } from '../WatchParty/WatchParty';
 
-const reactions = ['❤️', '😂', '👏', '🔥', '👀'];
-const testStreamUrl = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+const emptyPlayback = { state: null, host: null };
 
 export function Room() {
     const { code } = useParams();
@@ -16,7 +16,7 @@ export function Room() {
     const [error, setError] = useState('');
     const [username, setUsername] = useState('');
     const [viewerCount, setViewerCount] = useState(0);
-    const [reactionTotals, setReactionTotals] = useState({});
+    const [playback, setPlayback] = useState(emptyPlayback);
     const [slowModeNotice, setSlowModeNotice] = useState('');
     const [moderationNotice, setModerationNotice] = useState('');
     const messagesEndRef = useRef(null);
@@ -40,7 +40,7 @@ export function Room() {
         setMessages([]);
         setParticipants([]);
         setViewerCount(0);
-        setReactionTotals({});
+        setPlayback(emptyPlayback);
         setError('');
         setSlowModeNotice('');
         setModerationNotice('');
@@ -63,12 +63,8 @@ export function Room() {
         socket.on('error', (data) => setError(data.message));
         socket.on('total-participants', setParticipants);
         socket.on('viewer-count', setViewerCount);
-        socket.on('reaction-batch', (batch) => {
-            if (batch.roomCode !== code) return;
-            setReactionTotals((current) => Object.fromEntries(reactions.map((reaction) => [
-                reaction,
-                (current[reaction] || 0) + (batch.counts[reaction] || 0),
-            ])));
+        socket.on('playback-state', (data) => {
+            if (data.roomCode === code) setPlayback({ state: data.state, host: data.host });
         });
         socket.on('slow-mode', ({ retryAfterMs }) => {
             const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
@@ -88,7 +84,7 @@ export function Room() {
             socket.off('error');
             socket.off('total-participants');
             socket.off('viewer-count');
-            socket.off('reaction-batch');
+            socket.off('playback-state');
             socket.off('slow-mode');
             socket.off('message-rejected');
         };
@@ -97,44 +93,17 @@ export function Room() {
     return (
         <main className={styles.page}>
             <PageHeader actions={<button className={styles.headerButton} type="button" onClick={() => navigate('/')}>Rooms</button>} aside={<button className={styles.leaveButton} type="button" onClick={() => { socket.disconnect(); navigate('/'); }}>Leave room</button>} />
+            <div className={styles.theater}>
+                <WatchParty key={code} code={code} username={username} playback={playback} />
+            </div>
             <div className={styles.chat}>
                 <section className={styles.right} aria-label="Room conversation">
                     <header className={styles.roomIntro}>
-                        <div><span className={styles.roomEyebrow}>Private room</span><h1>Room chat</h1><p>Share thoughts with people who have this room code.</p></div>
+                        <div><span className={styles.roomEyebrow}>Private room</span><h1>Room chat</h1><p>Talk about what you&apos;re watching with people who have this room code.</p></div>
                         <div className={styles.viewerCount} aria-live="polite"><strong>{visibleViewerCount}</strong><span>online</span></div>
                     </header>
                     {error && <div className={styles.error} role="alert">{error}</div>}
                     <div className={styles.messagesContainer}>
-                    <section className={styles.streamCard} aria-label="Room stream">
-                        <div className={styles.streamHeader}>
-                            <h2>Room stream</h2>
-                            <span>HLS test stream</span>
-                        </div>
-                        <video className={styles.streamPlayer} controls playsInline preload="none">
-                            <source src={testStreamUrl} type="application/vnd.apple.mpegurl" />
-                            Your browser does not support native HLS playback.
-                        </video>
-                        <a className={styles.streamLink} href={testStreamUrl} target="_blank" rel="noreferrer">
-                            Open stream source
-                        </a>
-                    </section>
-
-                    <section className={styles.reactions} aria-label="Room reactions">
-                        <span className={styles.reactionLabel}>React</span>
-                        {reactions.map((reaction) => (
-                            <button
-                                key={reaction}
-                                className={styles.reactionButton}
-                                type="button"
-                                aria-label={`Send ${reaction} reaction`}
-                                onClick={() => socket.emit('reaction', { roomCode: code, reaction })}
-                            >
-                                <span aria-hidden="true">{reaction}</span>
-                                <span className={styles.reactionCount}>{reactionTotals[reaction] || 0}</span>
-                            </button>
-                        ))}
-                    </section>
-
                     {messages.map((message, index) => (
                         message.username === 'System' ? (
                             <div key={index} className={styles.systemMessage}>{message.text}</div>
@@ -167,7 +136,17 @@ export function Room() {
                         <h2>People here</h2>
                         <p className={styles.sideSummary}>{visibleViewerCount} {visibleViewerCount === 1 ? 'person' : 'people'} online</p>
                         <div className={styles.participants}>
-                            {participants.map((user) => <div key={user} className={`${styles.participant} ${user === username ? styles.you : ''}`}><span className={styles.avatar} aria-hidden="true">{user.slice(0, 1).toUpperCase()}</span><span>{user}{user === username ? ' · you' : ''}</span></div>)}
+                            {participants.map((user) => (
+                                <div key={user} className={`${styles.participant} ${user === username ? styles.you : ''}`}>
+                                    <span className={styles.avatar} aria-hidden="true">{user.slice(0, 1).toUpperCase()}</span>
+                                    <span className={styles.participantName}>{user}{user === username ? ' · you' : ''}{user === playback.host && <span className={styles.hostBadge} title="Has the remote"> 📺</span>}</span>
+                                    {playback.host === username && user !== username && (
+                                        <button type="button" className={styles.giveRemote} onClick={() => socket.emit('transfer-host', { roomCode: code, alias: user })}>
+                                            Give remote
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
                         </div>
                     </section>
                     <section className={styles.roomCodeCard}><span>Room code</span><strong>{code}</strong><p>Only people with this code can join.</p></section>

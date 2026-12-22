@@ -5,7 +5,9 @@ const { Server } = require('socket.io');
 const { createAdapter } = require('@socket.io/redis-adapter');
 const { createClient } = require('redis');
 const { Queue, Worker } = require('bullmq');
-const { REACTIONS, RedisRoomStore, validRoomCode } = require('./room-store');
+const {
+  MAX_PLAYBACK_SECONDS, REACTIONS, RedisRoomStore, WATCH_LIBRARY, validRoomCode,
+} = require('./room-store');
 const { moderateMessage } = require('./moderation');
 
 const QUEUE_NAME = 'anon-room-cleanup';
@@ -28,6 +30,31 @@ function validReactionPayload(data) {
     && validRoomCode(data.roomCode)
     && typeof data.reaction === 'string'
     && REACTIONS.includes(data.reaction);
+}
+
+const PLAYBACK_ACTIONS = ['play', 'pause', 'seek', 'load'];
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+
+function validPlaybackSource(source) {
+  if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
+  if (Object.keys(source).length !== 2 || typeof source.id !== 'string') return false;
+  if (source.kind === 'library') return WATCH_LIBRARY.includes(source.id);
+  if (source.kind === 'youtube') return YOUTUBE_ID.test(source.id);
+  return false;
+}
+
+function validPlaybackPayload(data) {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (!validRoomCode(data.roomCode) || !PLAYBACK_ACTIONS.includes(data.action)) return false;
+  if (data.action === 'load') return validPlaybackSource(data.source);
+  return typeof data.position === 'number' && Number.isFinite(data.position)
+    && data.position >= 0 && data.position <= MAX_PLAYBACK_SECONDS;
+}
+
+function validTransferPayload(data) {
+  return data !== null && typeof data === 'object' && !Array.isArray(data)
+    && validRoomCode(data.roomCode)
+    && typeof data.alias === 'string' && data.alias.length > 0 && data.alias.length <= 64;
 }
 
 function emitError(socket, message) {
@@ -60,6 +87,10 @@ function attachSocketHandlers(io, store, {
     io.to(roomCode).emit('viewer-count', participants.length);
   }
 
+  async function broadcastPlayback(roomCode) {
+    io.to(roomCode).emit('playback-state', { roomCode, ...await store.getPlayback(roomCode) });
+  }
+
   io.on('connection', (socket) => {
     let roomOperations = Promise.resolve();
     function enqueueRoomOperation(operation, onError) {
@@ -77,6 +108,7 @@ function attachSocketHandlers(io, store, {
       emitAudience(roomCode, participants);
       if (participants.length > 0) {
         io.to(roomCode).emit('user-left', { username });
+        await broadcastPlayback(roomCode);
       }
     }
 
@@ -98,7 +130,9 @@ function attachSocketHandlers(io, store, {
           socket.join(data.roomCode);
           socket.emit('joined-room', { username });
           socket.emit('previous-messages', await store.getHistory(data.roomCode));
+          socket.emit('moments', { roomCode: data.roomCode, ...await store.getMoments(data.roomCode) });
           emitAudience(data.roomCode, await store.getParticipants(data.roomCode));
+          await broadcastPlayback(data.roomCode);
         } catch {
           emitError(socket, 'Unable to join room');
         }
@@ -142,6 +176,45 @@ function attachSocketHandlers(io, store, {
           pendingReactionRooms.add(data.roomCode);
         } catch {
           emitError(socket, 'Unable to record reaction');
+        }
+      })();
+    });
+
+    socket.on('time-sync', (ack) => {
+      if (typeof ack !== 'function') return;
+      store.serverTime().then((now) => ack(now), () => ack(null));
+    });
+
+    socket.on('playback-control', (data) => {
+      void (async () => {
+        try {
+          if (!validPlaybackPayload(data)) return emitError(socket, 'Invalid playback command');
+          if (socket.currentRoom !== data.roomCode) return emitError(socket, 'Join this room before controlling playback');
+          const result = await store.setPlayback(data.roomCode, socket.id, data);
+          if (result.status === 'ok') {
+            io.to(data.roomCode).emit('playback-state', { roomCode: data.roomCode, state: result.state, host: result.host });
+          } else if (result.status === 'not-host') {
+            emitError(socket, 'Only the host can control playback');
+          } else {
+            socket.emit('playback-state', { roomCode: data.roomCode, ...await store.getPlayback(data.roomCode) });
+          }
+        } catch {
+          emitError(socket, 'Unable to update playback');
+        }
+      })();
+    });
+
+    socket.on('transfer-host', (data) => {
+      void (async () => {
+        try {
+          if (!validTransferPayload(data)) return emitError(socket, 'Invalid host transfer');
+          if (socket.currentRoom !== data.roomCode) return emitError(socket, 'Join this room first');
+          if (!await store.transferHost(data.roomCode, socket.id, data.alias)) {
+            return emitError(socket, 'Only the host can pass the remote to someone in this room');
+          }
+          await broadcastPlayback(data.roomCode);
+        } catch {
+          emitError(socket, 'Unable to pass the remote');
         }
       })();
     });
@@ -253,5 +326,7 @@ module.exports = {
   startServer,
   validJoinPayload,
   validMessagePayload,
+  validPlaybackPayload,
   validReactionPayload,
+  validTransferPayload,
 };

@@ -1,4 +1,5 @@
 .page { min-height: 100vh; padding: 0 24px 40px; background: #f7f7f7; color: #111; }
+.theater { width: min(100%, 1010px); margin: 0 auto 20px; }
 .chat { display: grid; grid-template-columns: minmax(0, 640px) 300px; align-items: start; gap: 48px; width: min(100%, 1010px); margin: 0 auto; }
 .right, .sideCard, .roomCodeCard { border: 1px solid #eaeaea; border-radius: 19px; background: #fff; box-shadow: 0 3px 16px rgb(25 25 25 / 2%); }
 .right { min-width: 0; overflow: hidden; }
@@ -47,3 +48,8 @@
 @media (max-width: 900px) { .chat { grid-template-columns: minmax(0, 1fr) 275px; gap: 28px; } }
 @media (max-width: 720px) { .page { padding: 0 16px 30px; } .chat { grid-template-columns: 1fr; gap: 14px; } .messagesContainer { min-height: 280px; height: 48vh; padding: 16px; } .roomIntro { padding: 20px 18px 16px; } .messageForm { padding: 12px; } }
 @media (max-width: 375px) { .viewerCount { display: none; } .streamHeader { align-items: flex-start; flex-direction: column; gap: 4px; } }
+.participantName { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.hostBadge { font-size: 13px; }
+.giveRemote { flex: 0 0 auto; padding: 4px 9px; border: 0; border-radius: 999px; background: #f0f0f0; color: #444; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; }
+.giveRemote:hover { background: #e6e6e6; }
+.giveRemote:focus-visible { outline: 3px solid #8c851e; outline-offset: 2px; }
