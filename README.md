@@ -1,54 +1,103 @@
 # Anon
 
-Anon is a temporary, anonymous real-time chat app. People join a room with a shared code; there are no accounts. The server assigns an alias when a socket joins and stores temporary room state in Redis. Message content is never written to application logs.
+Anonymous watch parties. Create a room, share the 12-character code, and watch a film or any YouTube video in sync with live chat and reactions. No accounts, no names, nothing logged.
 
-## Repository
+[Live](https://anon-mu-one.vercel.app) · React 19 · Node.js · Socket.IO · Redis · BullMQ · FastAPI · Docker · nginx
 
-- `backend/`: Express HTTP API and Socket.IO server, including server-side room state and tests.
-- `frontend/`: React 19 and Vite client with create, join, and chat screens.
-- `docker-compose.yml`: local Redis 7 service.
-- `.env.example`: local configuration template.
+![Anon landing page](docs/home.png)
 
-## Local development
+## What it does
+
+- **Synced playback.** The host holds the remote: play, pause and seek apply to everyone in the room. Hosts can load a YouTube link or one of six Creative Commons Blender films, and hand the remote to someone else.
+- **Live chat.** Random aliases, a 3-second slow mode, PII masking and a toxicity filter.
+- **Reaction heatmap.** Every reaction is stored against the second of the video it happened at. The timeline shows where the room reacted most, with a button to jump to the peak.
+- **Gone when you leave.** Empty rooms are deleted after ten minutes and messages never reach the logs.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B1[Browser] -- WebSocket --> LB[nginx<br/>least_conn]
+    B2[Browser] -- WebSocket --> LB
+    LB --> N1[Node + Socket.IO]
+    LB --> N2[Node + Socket.IO]
+    LB --> N3[Node + Socket.IO]
+    N1 & N2 & N3 <--> R[(Redis<br/>room state, Lua scripts,<br/>pub/sub adapter)]
+    N1 & N2 & N3 -- BullMQ --> R
+    N1 & N2 & N3 -- HTTP + circuit breaker --> T[FastAPI<br/>toxicity classifier]
+```
+
+Every backend instance is stateless. All room state lives in Redis, so any instance can serve any socket. Clients connect over WebSocket only, which removes the need for sticky sessions behind the load balancer.
+
+## Design decisions
+
+**Redis is the single source of truth, changed only through Lua scripts.** Joining, leaving, messages, reactions and playback changes each run as one atomic script. Two instances can never disagree about who is in a room or who holds the remote. When the host leaves, the same script that removes them hands the remote to the next person and pauses playback.
+
+**One clock for everyone.** Playback state is stored as `{position, paused, updatedAt}`, where `updatedAt` comes from Redis `TIME`, not from any one server or browser. Each client estimates its offset from the server clock NTP-style: 5 round trips every 30 seconds, keeping the sample with the lowest round-trip time. From that, any client can compute where the video should be right now.
+
+**Drift is corrected smoothly where possible.** For HTML5 video, small drift (over 0.15 s) is closed by nudging `playbackRate` by up to 10%, which viewers don't notice. Only drift over 2 s causes a hard seek. YouTube's player can't play at those fractional rates reliably, so it hard-seeks once drift passes 1 s. Commands from the host skip the seek cooldown, so manual scrubbing feels instant.
+
+**The host is enforced on the server.** Playback commands are validated (YouTube ID format, film allowlist, position bounds), checked against the host stored in Redis, and limited to 8 per second per room.
+
+**Cleanup that can't delete a live room.** Leaving an empty room schedules a BullMQ job ten minutes out. Each job carries a lifecycle token, and the delete script checks the token and room membership atomically, so a late job can't remove a room that someone rejoined. Redis key expiry is a backstop.
+
+**A failing classifier must not take chat down.** Messages are PII-masked in Node (Aadhaar, PAN, phone numbers, email addresses, card numbers) and then sent to a FastAPI Naive Bayes classifier with a 400 ms timeout. After 5 consecutive failures a circuit breaker stops calling it for 5 seconds, then lets one probe through. While the breaker is open, `TOXICITY_FAILURE_POLICY` decides whether messages pass (masked) or are rejected.
+
+## Load test
+
+`loadtest/` starts three backend containers behind nginx with one Redis and one classifier, then drives them with a custom Socket.IO client. Rooms have 20 users each. Every user sends a chat message every 4.5 s and a reaction every 8 s, and each room's host seeks every 5 s. The generator measures end-to-end latency (send to receive on every other client), delivery ratio, backend CPU and its own event-loop lag, so a slow generator can't pass for a slow server.
+
+Results on one laptop (Docker Desktop, generator on the same machine), classifier on:
+
+| Concurrent users | Messages in/s | Deliveries out/s | Delivered | Message p50 | Message p95 | Playback p95 |
+|---|---|---|---|---|---|---|
+| 200 | 41 | 819 | 99.88% | 16 ms | 49 ms | 26 ms |
+| 500 | 103 | 2,054 | 99.94% | 20 ms | 172 ms | 60 ms |
+| 1,000 | 206 | 4,070 | 98.91% | 422 ms | 1.8 s | 1.2 s |
+| 2,000 | 405 | 4,244 | 53.37% | 4.3 s | 13.4 s | 8.0 s |
+
+**What the first run found.** The first run fell over at 1,000 users: p95 latency of 9.5 s and 93.85% delivery. The bottleneck was the toxicity service: once it saturated, every message waited on a request that timed out, and every failure was logged. The fix was the circuit breaker above plus a second classifier worker. At 1,000 users, p95 went from **9.5 s to 1.8 s** and delivery from **93.85% to 98.91%**. Both runs are saved in `loadtest/results/`.
+
+**Limits.** At about 1,000 users the three backend containers run out of laptop CPU; the profile shows that time going to socket writes for chat fan-out, not to any one function. 2,000 users is past what this setup can handle. Numbers vary by roughly ±30% between runs on a shared machine.
+
+Run it yourself (needs Docker):
+
+```bash
+cd loadtest && npm ci
+./all.sh                                 # classifier on, then off; writes results/*.md
+node run.js --rooms 25 --users 20        # one stage against http://localhost:8080
+```
+
+## Run locally
 
 1. Copy `.env.example` to `.env`.
-2. Start Redis and the toxicity API with `docker compose up -d redis toxicity`. Check Redis with `docker compose exec redis redis-cli ping` (expected response: `PONG`) and the classifier with `Invoke-RestMethod http://localhost:8000/health` (Windows PowerShell) or `curl http://localhost:8000/health`.
-3. In one terminal, run `npm ci` and `npm start` from `backend/` (the start script loads the root `.env`, including `REDIS_URL`).
-4. In another terminal, run `npm ci` and `npm run dev` from `frontend/`.
-5. Open the Vite URL, create a room, then join it with the displayed 12-character code in another browser session.
+2. `docker compose up -d redis toxicity`
+3. `cd backend && npm ci && npm start`
+4. `cd frontend && npm ci && npm run dev`, then open the Vite URL, create a room and join it from a second browser window.
 
-The frontend reads `VITE_API_URL` and `VITE_SOCKET_URL`; the server reads `PORT`, `CLIENT_ORIGIN`, `REDIS_URL`, `TOXICITY_URL`, `TOXICITY_TIMEOUT_MS`, and `TOXICITY_FAILURE_POLICY`. Do not put secrets in frontend `VITE_` variables.
+| Variable | Used by | Purpose |
+|---|---|---|
+| `REDIS_URL` | backend | Shared Redis for state, the Socket.IO adapter and BullMQ |
+| `CLIENT_ORIGIN` | backend | Allowed CORS origin |
+| `TOXICITY_URL`, `TOXICITY_TIMEOUT_MS` | backend | Classifier endpoint and timeout (default 400 ms) |
+| `TOXICITY_FAILURE_POLICY` | backend | `fail_open` (default) or `fail_closed` |
+| `TOXICITY_DISABLED` | backend | `true` skips the classifier; PII masking still runs |
+| `VITE_API_URL`, `VITE_SOCKET_URL` | frontend | Backend origin |
 
-## Phase 2 scaling
+`GET /health` checks that the backend can reach Redis.
 
-Room metadata, participant aliases, and a rolling Redis Stream of 50 messages live in Redis with expiration. Socket.IO uses the Redis Pub/Sub adapter to broadcast room events across Node instances. A BullMQ queue schedules empty-room removal after ten minutes; its Worker runs in the same long-running Node process as Socket.IO. Redis expirations provide a cleanup backstop. Empty-room jobs carry a lifecycle token and check membership atomically before deleting, so a stale job cannot remove a rejoined room.
+## Tests and CI
 
-Run one backend process per Render instance as a long-lived service, and provide the same `REDIS_URL` to every instance. Keep the BullMQ worker in that Node process; do not deploy it as a Vercel function. Local Redis is provided by `docker-compose.yml`.
+GitHub Actions runs on every push and pull request: backend tests, frontend lint, tests and production build, the classifier evaluation, and a backend Docker build.
 
-## Phase 3 live rooms
-
-The room view embeds a public HLS test stream with the browser’s native video player. Native HLS playback depends on browser support. Reactions are validated and counted in Redis; server instances atomically drain shared counts and broadcast batches about once per second. The room shows a live viewer count. Messages use a three-second per-participant slow mode enforced atomically in Redis.
-
-## Phase 5 interface
-
-The home page follows the attached room-feed reference with a responsive timeline, sample room cards, and a sticky code-join sidebar. The sample cards are clearly marked examples; real room codes and participant aliases are never listed. The sidebar counts come from `GET /api/rooms/summary`, which returns aggregate live-room and participant totals only. Create and join controls continue using the private room-code flow.
-
-## Phase 4 message guardrails
-
-The Node server masks Aadhaar-style numbers, PANs, Indian phone numbers, email addresses, and card-like numbers before sending the sanitized text to the local FastAPI classifier or storing/broadcasting it. A classifier timeout defaults to 400 ms. If the classifier is unavailable, `TOXICITY_FAILURE_POLICY=fail_open` allows the PII-masked message and logs only a generic failure; `fail_closed` rejects it. Toxic messages are rejected before storage or broadcast.
-
-The free, CPU-only classifier is a small Naive Bayes baseline trained from `toxicity/training.jsonl`; it downloads no model weights. Run `python evaluate.py` from `toxicity/` in an environment with `requirements.txt` installed. The script starts the FastAPI service locally, checks that the labeled test set has no exact training-message duplicates, and prints precision, recall, and mean local HTTP latency per message.
-
-Recorded evaluation: **104 messages**, precision **0.9091** (40 true positives, 4 false positives), recall **0.8000** (40 true positives, 10 false negatives), mean local HTTP latency **14.243 ms/message**. These are the output of `python evaluate.py` in this workspace. Latency includes the local HTTP request and FastAPI handling, but excludes the Node-to-container network hop. The small hand-labeled set is a smoke test, not a representative safety benchmark; this lexical classifier can miss context, sarcasm, and new abuse patterns.
-
-## Checks
-
-Run backend tests with `npm test` in `backend/`. Run the production frontend build with `npm run build` in `frontend/`.
+- `backend/`: `npm test`. Covers the socket handlers, payload validation, host-only control, remote handoff, the Lua script contracts and the circuit breaker.
+- `frontend/`: `npm test`. Covers clock-offset and drift-correction math.
+- `toxicity/`: `python evaluate.py`. On 104 held-out messages: precision 0.91, recall 0.80, about 14 ms per request. The set is small and hand-labeled, so treat this as a smoke test rather than a safety benchmark.
 
 ## Deployment
 
-Run `backend/index.js` as a long-running Node service on Render. Deploy the static Vite build to Vercel and set `VITE_API_URL` and `VITE_SOCKET_URL` to the backend origin. Set `CLIENT_ORIGIN` on the backend to the deployed frontend origin. The server is not designed to run as a serverless function; later background workers must run inside the long-lived Node process.
+The frontend is a static Vite build on Vercel. The backend runs on Render as a long-lived Node process, because Socket.IO and the BullMQ worker can't run as serverless functions. To run more than one backend instance, point them all at the same `REDIS_URL`.
 
-## Privacy and room lifecycle
+## Privacy
 
-Room codes contain 12 cryptographically generated hexadecimal characters. The server ignores client-supplied aliases and allows chat only from sockets currently joined to the target room. Empty rooms and unjoined invites are removed after ten minutes; active room state expires after seven days without refresh. Redis persistence depends on the configured Redis service. Messages are not logged.
+Room codes are 12 random hex characters from a cryptographic generator. The server assigns aliases and ignores names sent by clients, and only sockets in a room can post to it. Rooms keep their last 50 messages in Redis and expire after ten minutes empty, or seven days without activity. Message text is never written to logs.
