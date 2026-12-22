@@ -1,0 +1,47 @@
+# Three backend instances behind nginx, sharing one Redis. Clients use the
+# WebSocket transport, so least-connections balancing needs no sticky sessions.
+x-backend: &backend
+  build: ../backend
+  environment:
+    PORT: "3000"
+    REDIS_URL: redis://redis:6379
+    CLIENT_ORIGIN: "*"
+    TOXICITY_URL: http://toxicity:8000/classify
+    TOXICITY_TIMEOUT_MS: "400"
+    TOXICITY_FAILURE_POLICY: fail_open
+    TOXICITY_DISABLED: ${TOXICITY_DISABLED:-false}
+  depends_on:
+    redis: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
+
+services:
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  toxicity:
+    build: ../toxicity
+  backend1: *backend
+  backend2: *backend
+  backend3: *backend
+  lb:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      backend1: { condition: service_healthy }
+      backend2: { condition: service_healthy }
+      backend3: { condition: service_healthy }
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }

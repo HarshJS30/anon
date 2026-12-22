@@ -1,0 +1,278 @@
+[
+  {
+    "label": "classifier-on",
+    "sockets": 200,
+    "rooms": 10,
+    "usersPerRoom": 20,
+    "connected": 199,
+    "connectFailures": 1,
+    "unexpectedDisconnects": 0,
+    "serverErrors": 0,
+    "slowModeHits": 0,
+    "rejected": 3,
+    "messagesPerSecond": 41,
+    "deliveriesPerSecond": 814,
+    "deliveryRatio": 0.9988,
+    "messageLatencyMs": {
+      "count": 48844,
+      "p50": 14.9,
+      "p95": 77.1,
+      "p99": 203.5,
+      "max": 398.7
+    },
+    "playbackLatencyMs": {
+      "count": 2170,
+      "p50": 7.1,
+      "p95": 41.7,
+      "p99": 77.9,
+      "max": 117.4
+    },
+    "connectLatencyMs": {
+      "count": 199,
+      "p50": 20.8,
+      "p95": 67.5,
+      "p99": 101.4,
+      "max": 133.4
+    },
+    "reactionsPerSecond": 21,
+    "resources": [
+      {
+        "name": "lb",
+        "cpu": "10.84%",
+        "mem": "16.55MiB"
+      },
+      {
+        "name": "backend1",
+        "cpu": "23.37%",
+        "mem": "64.61MiB"
+      },
+      {
+        "name": "backend3",
+        "cpu": "34.08%",
+        "mem": "67.52MiB"
+      },
+      {
+        "name": "backend2",
+        "cpu": "26.18%",
+        "mem": "67.58MiB"
+      },
+      {
+        "name": "redis",
+        "cpu": "8.03%",
+        "mem": "13.25MiB"
+      },
+      {
+        "name": "toxicity",
+        "cpu": "18.12%",
+        "mem": "35.49MiB"
+      }
+    ]
+  },
+  {
+    "label": "classifier-on",
+    "sockets": 500,
+    "rooms": 25,
+    "usersPerRoom": 20,
+    "connected": 500,
+    "connectFailures": 0,
+    "unexpectedDisconnects": 0,
+    "serverErrors": 0,
+    "slowModeHits": 0,
+    "rejected": 4,
+    "messagesPerSecond": 103,
+    "deliveriesPerSecond": 2056,
+    "deliveryRatio": 0.9994,
+    "messageLatencyMs": {
+      "count": 123251,
+      "p50": 27,
+      "p95": 306.5,
+      "p99": 482.8,
+      "max": 675.2
+    },
+    "playbackLatencyMs": {
+      "count": 5440,
+      "p50": 11,
+      "p95": 77.6,
+      "p99": 159.7,
+      "max": 273.1
+    },
+    "connectLatencyMs": {
+      "count": 500,
+      "p50": 473.2,
+      "p95": 971.6,
+      "p99": 1036.2,
+      "max": 1060.3
+    },
+    "reactionsPerSecond": 54,
+    "resources": [
+      {
+        "name": "lb",
+        "cpu": "24.93%",
+        "mem": "26.07MiB"
+      },
+      {
+        "name": "backend1",
+        "cpu": "42.33%",
+        "mem": "88MiB"
+      },
+      {
+        "name": "backend3",
+        "cpu": "41.15%",
+        "mem": "84.78MiB"
+      },
+      {
+        "name": "backend2",
+        "cpu": "44.62%",
+        "mem": "87.96MiB"
+      },
+      {
+        "name": "redis",
+        "cpu": "13.67%",
+        "mem": "14.36MiB"
+      },
+      {
+        "name": "toxicity",
+        "cpu": "33.27%",
+        "mem": "37.15MiB"
+      }
+    ]
+  },
+  {
+    "label": "classifier-on",
+    "sockets": 1000,
+    "rooms": 50,
+    "usersPerRoom": 20,
+    "connected": 999,
+    "connectFailures": 1,
+    "unexpectedDisconnects": 0,
+    "serverErrors": 0,
+    "slowModeHits": 590,
+    "rejected": 3,
+    "messagesPerSecond": 205,
+    "deliveriesPerSecond": 3841,
+    "deliveryRatio": 0.9385,
+    "messageLatencyMs": {
+      "count": 215716,
+      "p50": 3543,
+      "p95": 9487.9,
+      "p99": 10267,
+      "max": 10844.4
+    },
+    "playbackLatencyMs": {
+      "count": 10567,
+      "p50": 1756.7,
+      "p95": 4684.6,
+      "p99": 5620.6,
+      "max": 6066.7
+    },
+    "connectLatencyMs": {
+      "count": 999,
+      "p50": 349.7,
+      "p95": 6564.2,
+      "p99": 6986,
+      "max": 7015.3
+    },
+    "reactionsPerSecond": 108,
+    "resources": [
+      {
+        "name": "lb",
+        "cpu": "50.99%",
+        "mem": "42.74MiB"
+      },
+      {
+        "name": "backend1",
+        "cpu": "98.69%",
+        "mem": "116.3MiB"
+      },
+      {
+        "name": "backend3",
+        "cpu": "103.97%",
+        "mem": "122.6MiB"
+      },
+      {
+        "name": "backend2",
+        "cpu": "97.82%",
+        "mem": "109.1MiB"
+      },
+      {
+        "name": "redis",
+        "cpu": "9.38%",
+        "mem": "15.68MiB"
+      },
+      {
+        "name": "toxicity",
+        "cpu": "96.26%",
+        "mem": "147.7MiB"
+      }
+    ]
+  },
+  {
+    "label": "classifier-on",
+    "sockets": 2000,
+    "rooms": 100,
+    "usersPerRoom": 20,
+    "connected": 1397,
+    "connectFailures": 603,
+    "unexpectedDisconnects": 0,
+    "serverErrors": 2231,
+    "slowModeHits": 177,
+    "rejected": 3,
+    "messagesPerSecond": 287,
+    "deliveriesPerSecond": 2957,
+    "deliveryRatio": 0.7348,
+    "messageLatencyMs": {
+      "count": 171932,
+      "p50": 4046,
+      "p95": 12153.6,
+      "p99": 13298.7,
+      "max": 14449.2
+    },
+    "playbackLatencyMs": {
+      "count": 13105,
+      "p50": 2344,
+      "p95": 6635.3,
+      "p99": 7167.1,
+      "max": 8219.2
+    },
+    "connectLatencyMs": {
+      "count": 1397,
+      "p50": 604.4,
+      "p95": 9999.7,
+      "p99": 10049.1,
+      "max": 10146.9
+    },
+    "reactionsPerSecond": 151,
+    "resources": [
+      {
+        "name": "lb",
+        "cpu": "61.56%",
+        "mem": "55.13MiB"
+      },
+      {
+        "name": "backend1",
+        "cpu": "107.87%",
+        "mem": "142.9MiB"
+      },
+      {
+        "name": "backend3",
+        "cpu": "101.96%",
+        "mem": "145.4MiB"
+      },
+      {
+        "name": "backend2",
+        "cpu": "122.25%",
+        "mem": "139.8MiB"
+      },
+      {
+        "name": "redis",
+        "cpu": "20.70%",
+        "mem": "18.3MiB"
+      },
+      {
+        "name": "toxicity",
+        "cpu": "110.22%",
+        "mem": "225.5MiB"
+      }
+    ]
+  }
+]

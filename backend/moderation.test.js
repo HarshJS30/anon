@@ -73,3 +73,33 @@ test('classifier requests are aborted at the configured short timeout', async ()
   assert.equal(aborted, true);
   assert.equal(result.allowed, true);
 });
+
+test('circuit breaker skips a failing classifier, then probes it again after the cooldown', async () => {
+  const { createBreaker, moderateMessage } = require('./moderation');
+  let clock = 0;
+  const breaker = createBreaker({ threshold: 3, cooldownMs: 1000, now: () => clock });
+  let calls = 0;
+  let healthy = false;
+  const fetchImpl = async () => {
+    calls += 1;
+    if (!healthy) throw new Error('down');
+    return { ok: true, json: async () => ({ is_toxic: false, score: 0.1 }) };
+  };
+  let opened = 0;
+  const options = { toxicityUrl: 'http://classifier.test', fetchImpl, breaker, onBreakerOpen: () => { opened += 1; } };
+
+  for (let index = 0; index < 3; index += 1) await moderateMessage('hi', options);
+  assert.equal(calls, 3);
+  assert.equal(opened, 1);
+
+  const skipped = await moderateMessage('hi', options);
+  assert.equal(calls, 3, 'open breaker must not call the classifier');
+  assert.equal(skipped.allowed, true, 'fail_open policy still applies while open');
+
+  clock = 1500;
+  healthy = true;
+  const probe = await moderateMessage('hi', options);
+  assert.equal(calls, 4, 'half-open breaker sends one trial request');
+  assert.equal(probe.score, 0.1);
+  assert.equal(breaker.open, false);
+});

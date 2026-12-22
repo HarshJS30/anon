@@ -151,7 +151,7 @@ function attachSocketHandlers(io, store, {
           }
           if (slot.status !== 'allowed') return emitError(socket, 'Join this room before sending messages');
           const moderation = await moderate(data.msg.trim(), {
-            onClassifierFailure: () => console.error('Toxicity classifier failure'),
+            onBreakerOpen: () => console.error('Toxicity classifier failing; pausing calls for 5s'),
           });
           if (!moderation.allowed) {
             socket.emit('message-rejected', { reason: moderation.reason });
@@ -232,6 +232,14 @@ function createApp({ io, store, app = express() }) {
   app.use(express.json({ limit: '16kb' }));
   app.use(cors({ origin: process.env.CLIENT_ORIGIN || '*' }));
   app.get('/', (req, res) => res.send('Anon chat server is running'));
+  app.get('/health', async (req, res) => {
+    try {
+      await store.serverTime();
+      res.json({ status: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'redis-unavailable' });
+    }
+  });
   app.get('/api/rooms/summary', async (req, res) => {
     try {
       res.json(await store.getSummary());

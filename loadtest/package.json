@@ -1,0 +1,13 @@
+{
+  "name": "anon-loadtest",
+  "private": true,
+  "description": "Multi-instance load test for the Anon chat and watch party backend",
+  "scripts": {
+    "start": "node run.js",
+    "stack:up": "docker compose up -d --build --wait",
+    "stack:down": "docker compose down"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}
