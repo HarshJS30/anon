@@ -1,0 +1,9 @@
+.mascot {
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 10px 18px rgb(0 0 0 / 45%));
+    transform: rotate(-6deg);
+    transition: transform 260ms var(--ease);
+}
+
+.mascot:hover { transform: rotate(3deg) scale(1.04); }

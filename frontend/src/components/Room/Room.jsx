@@ -4,8 +4,16 @@ import styles from './Room.module.css';
 import { socket } from '../../socket';
 import { PageHeader } from '../PageHeader/PageHeader';
 import { WatchParty } from '../WatchParty/WatchParty';
+import { Copy, LogOut, Users } from 'lucide-react';
 
 const emptyPlayback = { state: null, host: null };
+const ALIAS_COLORS = ['#5b9bff', '#3fd463', '#c77dff', '#ff8a3d', '#ffd23f', '#ff5c7a', '#2ed3c6'];
+
+function aliasColor(alias) {
+    let hash = 0;
+    for (const char of alias) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    return ALIAS_COLORS[hash % ALIAS_COLORS.length];
+}
 
 export function Room() {
     const { code } = useParams();
@@ -92,65 +100,84 @@ export function Room() {
 
     return (
         <main className={styles.page}>
-            <PageHeader actions={<button className={styles.headerButton} type="button" onClick={() => navigate('/')}>Rooms</button>} aside={<button className={styles.leaveButton} type="button" onClick={() => { socket.disconnect(); navigate('/'); }}>Leave room</button>} />
-            <div className={styles.theater}>
-                <WatchParty key={code} code={code} username={username} playback={playback} />
-            </div>
-            <div className={styles.chat}>
-                <section className={styles.right} aria-label="Room conversation">
-                    <header className={styles.roomIntro}>
-                        <div><span className={styles.roomEyebrow}>Private room</span><h1>Room chat</h1><p>Talk about what you&apos;re watching with people who have this room code.</p></div>
-                        <div className={styles.viewerCount} aria-live="polite"><strong>{visibleViewerCount}</strong><span>online</span></div>
+            <PageHeader
+                wide
+                actions={<span className={styles.liveTag}><span className={styles.liveDot} aria-hidden="true" />Live · {visibleViewerCount} watching</span>}
+                aside={<button className={styles.leaveButton} type="button" onClick={() => { socket.disconnect(); navigate('/'); }}><LogOut size={15} aria-hidden="true" /> Leave</button>}
+            />
+            <div className={styles.layout}>
+                <div className={styles.mainCol}>
+                    <WatchParty key={code} code={code} username={username} playback={playback} />
+                    <div className={styles.infoRow}>
+                        <section className={styles.peopleCard} aria-labelledby="people-heading">
+                            <div className={styles.cardHead}>
+                                <h2 id="people-heading"><Users size={17} aria-hidden="true" /> People here</h2>
+                                <span>{visibleViewerCount} online</span>
+                            </div>
+                            <div className={styles.participants}>
+                                {participants.map((user) => (
+                                    <div key={user} className={styles.participant}>
+                                        <span className={styles.avatar} style={{ background: aliasColor(user) }} aria-hidden="true">{user.slice(0, 1).toUpperCase()}</span>
+                                        <span className={styles.participantName}>
+                                            {user}
+                                            {user === username && <span className={styles.you}> · you</span>}
+                                            {user === playback.host && <span className={styles.hostBadge} title="Has the remote">📺 remote</span>}
+                                        </span>
+                                        {playback.host === username && user !== username && (
+                                            <button type="button" className={styles.giveRemote} onClick={() => socket.emit('transfer-host', { roomCode: code, alias: user })}>
+                                                Give remote
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
+                        <section className={styles.codeCard}>
+                            <span className={styles.codeBadge}>Invite</span>
+                            <strong>{code.match(/.{1,4}/g)?.join(' ')}</strong>
+                            <p>Only people with this code can join.</p>
+                            <button type="button" className={styles.copyButton} onClick={() => navigator.clipboard?.writeText(code)}><Copy size={13} aria-hidden="true" /> Copy code</button>
+                        </section>
+                    </div>
+                </div>
+
+                <section className={styles.chat} aria-label="Room chat">
+                    <header className={styles.chatHead}>
+                        <div>
+                            <h1>Chat</h1>
+                            <span>{username ? <>You are <strong style={{ color: aliasColor(username) }}>{username}</strong></> : 'Joining…'}</span>
+                        </div>
                     </header>
                     {error && <div className={styles.error} role="alert">{error}</div>}
-                    <div className={styles.messagesContainer}>
-                    {messages.map((message, index) => (
-                        message.username === 'System' ? (
-                            <div key={index} className={styles.systemMessage}>{message.text}</div>
-                        ) : (
-                            <div key={index} className={styles.message}>
-                                <span className={styles.messageUsername}>{message.username}:</span>
-                                {message.text}
-                            </div>
-                        )
-                    ))}
-                    <div ref={messagesEndRef} />
+                    <div className={styles.messages}>
+                        {messages.length === 0 && <p className={styles.emptyChat}>No messages yet. Say hi 👋</p>}
+                        {messages.map((message, index) => (
+                            message.username === 'System' ? (
+                                <div key={index} className={styles.systemMessage}>{message.text}</div>
+                            ) : (
+                                <div key={index} className={styles.message}>
+                                    <span className={styles.messageUsername} style={{ color: aliasColor(message.username) }}>{message.username}</span>
+                                    <span className={styles.messageText}>{message.text}</span>
+                                </div>
+                            )
+                        ))}
+                        <div ref={messagesEndRef} />
                     </div>
-                    <form onSubmit={handleSubmit} className={styles.messageForm}>
-                    <input
-                        type="text"
-                        value={inputMessage}
-                        onChange={(event) => setInputMessage(event.target.value)}
-                        placeholder="Type your message"
-                        className={styles.inputbox}
-                        aria-label="Message"
-                    />
-                    <button type="submit" className={styles.sendButton}>Send</button>
-                    </form>
                     {slowModeNotice && <div className={styles.notice} role="status">{slowModeNotice}</div>}
                     {moderationNotice && <div className={styles.notice} role="status">{moderationNotice}</div>}
+                    <form onSubmit={handleSubmit} className={styles.messageForm}>
+                        <input
+                            type="text"
+                            value={inputMessage}
+                            onChange={(event) => setInputMessage(event.target.value)}
+                            placeholder="Say something…"
+                            className={styles.inputbox}
+                            aria-label="Message"
+                            maxLength={2000}
+                        />
+                        <button type="submit" className={styles.sendButton}>Send</button>
+                    </form>
                 </section>
-                <aside className={styles.left}>
-                    <section className={styles.sideCard}>
-                        <span className={styles.sideIcon} aria-hidden="true">✦</span>
-                        <h2>People here</h2>
-                        <p className={styles.sideSummary}>{visibleViewerCount} {visibleViewerCount === 1 ? 'person' : 'people'} online</p>
-                        <div className={styles.participants}>
-                            {participants.map((user) => (
-                                <div key={user} className={`${styles.participant} ${user === username ? styles.you : ''}`}>
-                                    <span className={styles.avatar} aria-hidden="true">{user.slice(0, 1).toUpperCase()}</span>
-                                    <span className={styles.participantName}>{user}{user === username ? ' · you' : ''}{user === playback.host && <span className={styles.hostBadge} title="Has the remote"> 📺</span>}</span>
-                                    {playback.host === username && user !== username && (
-                                        <button type="button" className={styles.giveRemote} onClick={() => socket.emit('transfer-host', { roomCode: code, alias: user })}>
-                                            Give remote
-                                        </button>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </section>
-                    <section className={styles.roomCodeCard}><span>Room code</span><strong>{code}</strong><p>Only people with this code can join.</p></section>
-                </aside>
             </div>
         </main>
     );

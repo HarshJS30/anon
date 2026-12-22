@@ -1,214 +1,239 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { FaMapPin, FaPlus, FaSearch, FaRss } from 'react-icons/fa';
-import icon from '../../assets/transfrly-round.ico';
-import { isValidRoomCode, normalizeRoomCode } from '../../utils/roomCode';
-import { PageHeader } from '../PageHeader/PageHeader';
+import { Link } from 'react-router-dom';
+import {
+    ArrowRight, EyeOff, Flame, KeyRound, Link2, Play, Send, ShieldCheck, Sparkles, Timer, Tv, Zap,
+} from 'lucide-react';
+import { WATCH_LIBRARY } from '../../watch/library';
+import { Mascot } from '../Mascot/Mascot';
+import { FakeFilm } from './FakeFilm';
 import styles from './Home.module.css';
 
-const rooms = [
-    {
-        group: 'live', time: 'Started recently', title: 'Late night word games',
-        aliases: ['Mica', 'Orbit', 'Clover'], topic: 'A relaxed room for quick games and good company',
-        status: 'Live', thumbnail: '🎲', tone: 'violet',
-    },
-    {
-        group: 'live', time: 'Live now', title: 'Small wins of the week',
-        aliases: ['Juniper', 'Sol', 'Pebble'], topic: 'Share one thing that went well this week',
-        status: 'Full', thumbnail: '🌱', tone: 'green',
-    },
-    {
-        group: 'soon', time: 'Starting soon', title: 'A quiet co-working room',
-        aliases: ['Fern', 'Mica'], topic: 'Bring a task and work alongside the group',
-        status: 'Soon', thumbnail: '☕', tone: 'amber',
-    },
-    {
-        group: 'later', time: 'Later today', title: 'Songs we keep coming back to',
-        aliases: ['Orbit', 'Clover', 'Juniper'], topic: 'Trade a song and the story behind it',
-        status: 'Later', thumbnail: '🎧', tone: 'blue',
-    },
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
+const DEMO_CHAT = [
+    ['NebulaWhisper', '#5b9bff', 'okay the dragon is TOO cute'],
+    ['SilverWolf', '#3fd463', 'wait wait rewind that'],
+    ['LunarEcho', '#c77dff', 'host pls 10 seconds back 🙏'],
+    ['QuantumPioneer', '#ff8a3d', 'done. watch her face'],
+    ['NebulaWhisper', '#5b9bff', 'I am not crying you are'],
+    ['CobaltStorm', '#ffd23f', 'who picked this, iconic'],
+    ['SilverWolf', '#3fd463', 'the ending is going to wreck us'],
+];
+const DEMO_EMOJI = ['🔥', '😭', '❤️', '😂', '👏'];
+
+const STEPS = [
+    { icon: KeyRound, title: 'Grab a room', text: 'One click gets you a private 12-character code, and the remote.' },
+    { icon: Send, title: 'Share the code', text: 'Drop it in the group chat. Whoever has it can walk in. No sign-up.' },
+    { icon: Play, title: 'Press play', text: 'Everyone sees the same frame at the same time. React, chat, argue about the ending.' },
 ];
 
-const groups = [
-    { id: 'live', title: 'Live now', subtitle: 'Happening now' },
-    { id: 'soon', title: 'Starting soon', subtitle: 'Coming up' },
-    { id: 'later', title: 'Later', subtitle: 'More to explore' },
-];
-
-const avatarColors = ['#e9d5ff', '#dbeafe', '#dcfce7', '#ffedd5', '#fce7f3'];
-
-function initials(alias) {
-    return alias.slice(0, 1).toUpperCase();
-}
-
-function AvatarStack({ aliases, label }) {
-    return (
-        <span className={styles.avatarStack} role="img" aria-label={label}>
-            {aliases.map((alias, index) => (
-                <span
-                    className={styles.avatar}
-                    key={`${alias}-${index}`}
-                    style={{ backgroundColor: avatarColors[(alias.length + index) % avatarColors.length] }}
-                    aria-hidden="true"
-                >
-                    {initials(alias)}
-                </span>
-            ))}
-            <span className={styles.avatarMore} aria-hidden="true">+N</span>
-        </span>
-    );
-}
-
-function RoomCard({ room }) {
-    const statusClass = room.status === 'Live' ? styles.statusLive
-        : room.status === 'Full' ? styles.statusFull : styles.statusUpcoming;
-    return (
-        <article className={styles.roomCard}>
-            <div className={styles.roomInfo}>
-                <span className={styles.roomTime}>{room.time}</span>
-                <h3>{room.title}</h3>
-                <div className={styles.hostLine}>
-                    <AvatarStack aliases={room.aliases.slice(0, 2)} label="Generated example avatars" />
-                    <span>By {room.aliases.join(', ')}</span>
-                </div>
-                <p className={styles.topic}><FaMapPin aria-hidden="true" />{room.topic}</p>
-                <div className={styles.roomFooter}>
-                    <span className={`${styles.statusPill} ${statusClass}`}>{room.status}</span>
-                    <AvatarStack aliases={room.aliases} label="Generated example attendee avatars" />
-                </div>
-            </div>
-            <div className={`${styles.thumbnail} ${styles[`thumbnail${room.tone}`]}`} aria-hidden="true">
-                <span>{room.thumbnail}</span>
-            </div>
-        </article>
-    );
-}
-
-export function Home() {
-    const navigate = useNavigate();
-    const [filter, setFilter] = useState('all');
-    const [roomCode, setRoomCode] = useState('');
-    const [codeError, setCodeError] = useState('');
+function useLiveSummary() {
     const [summary, setSummary] = useState(null);
-    const [searchOpen, setSearchOpen] = useState(false);
-    const [searchQuery, setSearchQuery] = useState('');
-
     useEffect(() => {
         let disposed = false;
-        const loadSummary = async () => {
+        async function load() {
             try {
-                const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/api/rooms/summary`);
-                if (!response.ok) throw new Error('Room summary unavailable');
+                const response = await fetch(`${API_URL}/api/rooms/summary`);
+                if (!response.ok) throw new Error('unavailable');
                 const data = await response.json();
                 if (!disposed) setSummary(data);
             } catch {
                 if (!disposed) setSummary(null);
             }
-        };
-        loadSummary();
-        const refreshId = window.setInterval(loadSummary, 15000);
+        }
+        load();
+        const timer = window.setInterval(load, 15000);
         return () => {
             disposed = true;
-            window.clearInterval(refreshId);
+            window.clearInterval(timer);
         };
     }, []);
+    return summary;
+}
 
-    function joinRoom(event) {
-        event.preventDefault();
-        const normalizedCode = normalizeRoomCode(roomCode);
-        if (!isValidRoomCode(normalizedCode)) {
-            setCodeError('Enter a valid 12-character room code.');
-            return;
-        }
-        setCodeError('');
-        navigate(`/room/${normalizedCode}`);
-    }
+// A looping, purely decorative "room" so visitors see the product in two seconds.
+function LiveDemo() {
+    const [tick, setTick] = useState(4);
+    useEffect(() => {
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+        const timer = window.setInterval(() => setTick((value) => value + 1), 2200);
+        return () => window.clearInterval(timer);
+    }, []);
+    const visible = Array.from({ length: 4 }, (_, index) => {
+        const n = tick - 3 + index;
+        return { n, message: DEMO_CHAT[((n % DEMO_CHAT.length) + DEMO_CHAT.length) % DEMO_CHAT.length] };
+    });
+    const progress = 38 + ((tick * 3) % 30);
 
-    const visibleGroups = groups.filter((group) => {
-        if (filter === 'all') return true;
-        if (filter === 'live') return group.id === 'live';
-        return group.id !== 'live';
-    }).map((group) => ({ ...group, rooms: rooms.filter((room) => room.group === group.id && `${room.title} ${room.topic} ${room.aliases.join(' ')}`.toLowerCase().includes(searchQuery.toLowerCase())) })).filter((group) => group.rooms.length);
+    return (
+        <div className={styles.demo} aria-hidden="true">
+            <div className={styles.demoStage}>
+                <FakeFilm />
+                <div className={styles.demoTop}>
+                    <span className={styles.demoChip}><Tv size={12} /> QuantumPioneer has the remote</span>
+                    <span className={`${styles.demoChip} ${styles.demoSync}`}><span className={styles.dot} /> In sync · 38 ms</span>
+                </div>
+                <span key={tick} className={styles.demoEmoji} style={{ left: `${20 + ((tick * 17) % 60)}%` }}>{DEMO_EMOJI[tick % DEMO_EMOJI.length]}</span>
+                <div className={styles.demoBar}>
+                    <span className={styles.demoPlay}><Play size={12} fill="currentColor" /></span>
+                    <span className={styles.demoTrack}>
+                        {[10, 22, 14, 48, 100, 36, 18, 60, 26].map((height, index) => (
+                            <span key={index} className={styles.demoHeat} style={{ left: `${6 + index * 10.5}%`, height: `${height}%` }} />
+                        ))}
+                        <span className={styles.demoProgress} style={{ width: `${progress}%` }} />
+                    </span>
+                </div>
+            </div>
+            <div className={styles.demoChat}>
+                <span className={styles.demoChatHead}>Chat · 5 watching</span>
+                {visible.map(({ n, message: [name, color, text] }) => (
+                    <p key={n} className={styles.demoMessage}><strong style={{ color }}>{name}</strong> {text}</p>
+                ))}
+            </div>
+            <span className={styles.demoTicket}><KeyRound size={13} /> a1b2 c3d4 e5f6</span>
+            <Mascot size={96} className={styles.demoMascot} />
+        </div>
+    );
+}
+
+export function Home() {
+    const summary = useLiveSummary();
+    const live = summary && summary.liveRooms > 0
+        ? `${summary.liveRooms} ${summary.liveRooms === 1 ? 'room' : 'rooms'} live · ${summary.peopleOnline} watching`
+        : 'Free · no sign-up · open source';
 
     return (
         <main className={styles.page}>
-            <PageHeader actions={<><button className={styles.createButton} type="button" onClick={() => navigate('/create')}><FaPlus aria-hidden="true" /> <span>Create room</span></button><button className={styles.headerIconButton} type="button" aria-label="Show live rooms" onClick={() => setFilter(filter === 'live' ? 'all' : 'live')}><FaRss aria-hidden="true" /></button><button className={styles.headerIconButton} type="button" aria-label={searchOpen ? 'Close search' : 'Search rooms'} aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setSearchQuery(''); }}><FaSearch aria-hidden="true" /></button></>} aside={<span className={styles.headerTag}>No accounts needed</span>} />
-            <div className={styles.layout}>
-                <section className={styles.feed} aria-labelledby="rooms-heading">
-                    <header className={styles.feedHeader}>
-                        <div>
-                            <h1 id="rooms-heading">Rooms</h1>
-                            <p>Find a room, then join with its private code.</p>
-                        </div>
-                    </header>
+            <nav className={styles.nav} aria-label="Main">
+                <Link to="/" className={styles.brand}><Mascot size={34} className={styles.navMascot} /> Anon</Link>
+                <div className={styles.navLinks}>
+                    <a href="#how">How it works</a>
+                    <a href="#lineup">Lineup</a>
+                </div>
+                <div className={styles.navActions}>
+                    <Link to="/join" className={styles.ghostButton}>I have a code</Link>
+                    <Link to="/create" className={styles.whiteButton}>Start a party</Link>
+                </div>
+            </nav>
 
-                    <div className={styles.filters} role="group" aria-label="Filter room examples">
-                        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All rooms</button>
-                        <button type="button" aria-pressed={filter === 'live'} onClick={() => setFilter('live')}>Live</button>
-                        <button type="button" aria-pressed={filter === 'upcoming'} onClick={() => setFilter('upcoming')}>Upcoming</button>
+            <header className={styles.hero}>
+                <div className={styles.heroCopy}>
+                    <span className={styles.livePill} aria-live="polite"><span className={styles.liveDot} aria-hidden="true" />{live}</span>
+                    <h1>
+                        Movie night,<br />
+                        <span className={styles.marker}>minus the names.</span>
+                    </h1>
+                    <p className={styles.lede}>
+                        Spin up a room, share a code, and watch anything in <strong>perfect sync</strong> with whoever shows up.
+                        No accounts, no profiles, and no trace once the room empties.
+                    </p>
+                    <div className={styles.heroActions}>
+                        <Link to="/create" className={styles.bigButton}>Start a watch party <ArrowRight size={18} aria-hidden="true" /></Link>
+                        <Link to="/join" className={styles.textLink}>Got a code? Jump in</Link>
                     </div>
+                    <ul className={styles.trust}>
+                        <li><ShieldCheck size={16} aria-hidden="true" /> No sign-up</li>
+                        <li><Zap size={16} aria-hidden="true" /> Synced to ~40 ms</li>
+                        <li><EyeOff size={16} aria-hidden="true" /> Chats never logged</li>
+                        <li><Timer size={16} aria-hidden="true" /> Rooms self-destruct</li>
+                    </ul>
+                </div>
+                <LiveDemo />
+            </header>
 
-                    {searchOpen && <label className={styles.searchBox}><span className={styles.visuallyHidden}>Search preview rooms</span><input autoFocus type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search room previews" /></label>}
+            <section id="how" className={styles.section} aria-labelledby="how-heading">
+                <h2 id="how-heading" className={styles.sectionTitle}>Three steps. Zero accounts.</h2>
+                <ol className={styles.steps}>
+                    {STEPS.map((step, index) => {
+                        const StepIcon = step.icon;
+                        return (
+                            <li key={step.title} className={styles.step}>
+                                <span className={styles.stepNumber}>0{index + 1}</span>
+                                <StepIcon size={22} className={styles.stepIcon} aria-hidden="true" />
+                                <h3>{step.title}</h3>
+                                <p>{step.text}</p>
+                            </li>
+                        );
+                    })}
+                </ol>
+            </section>
 
-                    <p className={styles.previewNote}>Example cards · private rooms are only open to people with the code.</p>
-
-                    <div className={styles.timeline}>
-                        {visibleGroups.map((group) => {
-                            if (group.rooms.length === 0) return null;
-                            return (
-                                <section className={styles.timelineGroup} key={group.id} aria-labelledby={`group-${group.id}`}>
-                                    <header className={styles.groupHeader}>
-                                        <span className={styles.timelineDot} aria-hidden="true" />
-                                        <h2 id={`group-${group.id}`}>{group.title}</h2>
-                                        <span>{group.subtitle}</span>
-                                    </header>
-                                    <div className={styles.groupCards}>
-                                        {group.rooms.map((room) => <RoomCard key={room.title} room={room} />)}
-                                    </div>
-                                </section>
-                            );
-                        })}
-                    </div>
-                </section>
-
-                <aside className={styles.sidebar} aria-label="Join a private room">
-                    <section className={styles.brandCard}>
-                        <img className={styles.appIcon} src={icon} alt="" />
-                        <h2>Anon</h2>
-                        <p>Private, temporary rooms. No account needed.</p>
-                        <form className={styles.joinForm} onSubmit={joinRoom} noValidate>
-                            <label className={styles.visuallyHidden} htmlFor="home-room-code">Room code</label>
-                            <input
-                                id="home-room-code"
-                                type="text"
-                                inputMode="text"
-                                autoCapitalize="none"
-                                autoComplete="off"
-                                maxLength={12}
-                                placeholder="Enter room code"
-                                value={roomCode}
-                                onChange={(event) => {
-                                    setRoomCode(event.target.value);
-                                    setCodeError('');
-                                }}
-                                aria-invalid={Boolean(codeError)}
-                                aria-describedby={codeError ? 'home-code-error' : undefined}
-                            />
-                            <button type="submit">Join with code</button>
-                        </form>
-                        {codeError && <p className={styles.formError} id="home-code-error" role="alert">{codeError}</p>}
-                    </section>
-
-                    <section className={styles.statsCard} aria-live="polite">
-                        <h2>Live activity</h2>
-                        <div className={styles.statsGrid}>
-                            <div><span>Live rooms</span><strong>{summary ? summary.liveRooms : '—'}</strong></div>
-                            <div><span>People online</span><strong>{summary ? summary.peopleOnline : '—'}</strong></div>
+            <section className={styles.section} aria-labelledby="features-heading">
+                <h2 id="features-heading" className={styles.sectionTitle}>Built for the good parts of movie night</h2>
+                <div className={styles.features}>
+                    <article className={`${styles.feature} ${styles.featureWide}`} style={{ '--accent': 'var(--blue)' }}>
+                        <span className={styles.featureIcon}><Tv size={20} /></span>
+                        <h3>One remote. Everyone in sync.</h3>
+                        <p>The host plays, pauses and scrubs for the whole room. Every viewer computes the same position from a shared server clock, then quietly nudges playback speed to stay locked in.</p>
+                        <div className={styles.syncViz} aria-hidden="true">
+                            {['You', 'SilverWolf', 'LunarEcho'].map((name, index) => (
+                                <div key={name} className={styles.syncRow}>
+                                    <span>{name}</span>
+                                    <span className={styles.syncTrack}><span style={{ width: `${62 + index * 0.4}%` }} /></span>
+                                    <em>{['0 ms', '+18 ms', '−24 ms'][index]}</em>
+                                </div>
+                            ))}
                         </div>
-                        <p>Counts include private rooms. Codes and participant names stay private.</p>
-                    </section>
-                </aside>
-            </div>
+                    </article>
+
+                    <article className={styles.feature} style={{ '--accent': 'var(--red)' }}>
+                        <span className={styles.featureIcon}><Link2 size={20} /></span>
+                        <h3>Anything on YouTube</h3>
+                        <p>Paste a link, it plays for everyone. Or pick a free open film from the lineup.</p>
+                    </article>
+
+                    <article className={styles.feature} style={{ '--accent': 'var(--orange)' }}>
+                        <span className={styles.featureIcon}><Flame size={20} /></span>
+                        <h3>Reactions that remember</h3>
+                        <p>Every reaction is pinned to the second it happened. The timeline lights up, and the host can jump to the peak.</p>
+                        <div className={styles.heatViz} aria-hidden="true">
+                            {[14, 22, 12, 34, 20, 52, 100, 58, 28, 18, 40, 14, 24].map((height, index) => (
+                                <span key={index} style={{ height: `${height}%` }} className={height === 100 ? styles.heatPeak : undefined} />
+                            ))}
+                        </div>
+                    </article>
+
+                    <article className={styles.feature} style={{ '--accent': 'var(--green)' }}>
+                        <span className={styles.featureIcon}><ShieldCheck size={20} /></span>
+                        <h3>Nobody knows it’s you</h3>
+                        <p>You get a random alias at the door. Phone numbers and emails are masked, and toxic messages are blocked before anyone sees them.</p>
+                        <div className={styles.aliases} aria-hidden="true">
+                            {['SilverWolf', 'LunarEcho', 'CobaltStorm', 'JadeTiger'].map((alias) => <span key={alias}>{alias}</span>)}
+                        </div>
+                    </article>
+                </div>
+            </section>
+
+            <section id="lineup" className={styles.section} aria-labelledby="lineup-heading">
+                <h2 id="lineup-heading" className={styles.sectionTitle}>Tonight’s lineup on <span className={styles.accentWord}>Anon</span></h2>
+                <div className={styles.posters}>
+                    {WATCH_LIBRARY.map((film) => (
+                        <Link key={film.id} to="/create" className={styles.film}>
+                            <span className={styles.poster} style={{ backgroundImage: `url("${film.poster}")` }}>
+                                {film.badge && <span className={styles.posterBadge}>{film.badge}</span>}
+                                <span className={styles.posterPlay}><Play size={16} fill="currentColor" /></span>
+                            </span>
+                            <strong>{film.title}</strong>
+                            <span>{film.year} · {film.length}</span>
+                        </Link>
+                    ))}
+                </div>
+                <p className={styles.footnote}>Free Blender open movies (Creative Commons), or paste any YouTube link.</p>
+            </section>
+
+            <section className={styles.finale}>
+                <Mascot size={110} className={styles.finaleMascot} />
+                <div>
+                    <h2>Your couch is wherever the code is.</h2>
+                    <p>Rooms are free, take two seconds to open, and disappear ten minutes after the last person leaves.</p>
+                </div>
+                <Link to="/create" className={styles.bigButtonDark}><Sparkles size={18} aria-hidden="true" /> Start a watch party</Link>
+            </section>
+
+            <footer className={styles.footer}>
+                <span>Anon · anonymous watch parties</span>
+                <span>React · Socket.IO · Redis · FastAPI</span>
+            </footer>
         </main>
     );
 }

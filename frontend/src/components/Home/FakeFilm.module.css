@@ -1,0 +1,13 @@
+.film { position: absolute; inset: 0; overflow: hidden; }
+.scene { display: block; width: 100%; height: 100%; }
+
+.beam { transform-origin: 146px 196px; animation: sweep 7s ease-in-out infinite alternate; }
+@keyframes sweep { from { transform: rotate(-4deg); opacity: .7; } to { transform: rotate(5deg); opacity: 1; } }
+.lamp { animation: flicker 3.2s ease-in-out infinite; }
+@keyframes flicker { 50% { opacity: .65; } }
+
+.caption { position: absolute; bottom: 52px; left: 22px; z-index: 1; padding: 3px 10px; border-radius: 4px; background: rgb(0 0 0 / 55%); color: #fff; font-size: 13px; font-weight: 500; white-space: nowrap; }
+
+.titleCard { position: absolute; top: 46px; left: 22px; z-index: 1; display: grid; color: #fff; text-shadow: 0 2px 18px rgb(0 0 0 / 45%); }
+.titleCard em { font-family: Georgia, "Times New Roman", serif; font-size: 13px; font-style: italic; letter-spacing: .04em; opacity: .85; }
+.titleCard strong { font-size: 24px; font-weight: 800; letter-spacing: .14em; line-height: 1.05; text-transform: uppercase; }
