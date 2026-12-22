@@ -1,8 +1,8 @@
 .join {
-    background-color: #1e293b !important;
+    background-color: #f7f7f7;
     min-height: 100vh;
-    color: white;
-    font-family: 'Poppins', sans-serif;
+    color: #111;
+    font-family: inherit;
     padding: 25px;
     display: flex;
     gap: 20px;
@@ -35,9 +35,10 @@
     width: 100%;
     max-width: 500px;
     background-color: #fff;
-    border-radius: 25px;
+    border: 1px solid #efefef;
+    border-radius: 16px;
     padding: 40px 20px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
 }
 
 .iconbox1 {
@@ -49,14 +50,14 @@
 }
 
 .head1 {
-    color: #075985;
+    color: #111;
     font-weight: 500;
     font-size: 24px;
     margin: 0;
 }
 
 .ic1 {
-    color: #075985;
+    color: #777;
     font-size: 27px;
 }
 
@@ -68,7 +69,7 @@
 }
 
 .ic2 {
-    color: #87dbff;
+    color: #8a8a8a;
     font-size: 25px;
     display: block;
     margin: 0 auto 10px;
@@ -83,32 +84,32 @@
 }
 
 .rnc {
-    background-color: #e5f4fd;
-    color: #075985;
+    background-color: #f7f7f7;
+    color: #222;
     font-size: clamp(20px, 5vw, 30px);
     font-weight: 600;
     width: 90%;
     margin: 0 auto 30px;
     padding: 20px;
     border-radius: 15px;
-    border: 2px #87dbff dashed;
+    border: 1px solid #ddd;
     text-align: center;
     display: block;
 }
 
 .rnc::placeholder {
-    color: #87dbff;
+    color: #999;
     opacity: 0.6;
 }
 
 .jn1, .cr1 {
     width: 90%;
     height: 45px;
-    background-color: #0369a1;
+    background-color: #333;
     color: #fff;
     border-radius: 10px;
     border: none;
-    font-family: 'Poppins', sans-serif;
+    font-family: inherit;
     font-size: 15px;
     cursor: pointer;
     transition: background-color 0.3s ease;
@@ -117,7 +118,7 @@
 }
 
 .jn1:hover, .cr1:hover {
-    background-color: #075985;
+    background-color: #111;
 }
 
 .error {
@@ -128,6 +129,18 @@
     border-radius: 10px;
     margin: 20px;
     font-size: 14px;
+}
+
+.visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 @media (max-width: 1024px) {

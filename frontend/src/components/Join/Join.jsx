@@ -2,42 +2,25 @@ import styles from '../Join/Join.module.css';
 import icon from "../../assets/transfrly-round.ico";
 import { FaUser } from 'react-icons/fa';
 import { FaUnlock } from 'react-icons/fa';
-import { useEffect } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-export function Join(){
+import { isValidRoomCode, normalizeRoomCode } from '../../utils/roomCode';
 
-    const [name,setName] = useState('');
+export function Join() {
+
     const [error,setError] = useState('');
     const [inputValue, setInputValue] = useState('');
     const navigate = useNavigate();
 
-    const handleChange = (e)=>{
-        setInputValue(e.target.value);
-    }
-
-    function Submit(){
-        if ((inputValue.length)!=6){
-            setError("Code is of not the right length")
-        }else{
-            navigate(`/room/${inputValue}`)
+    function Submit(event) {
+        event.preventDefault();
+        const normalizedCode = normalizeRoomCode(inputValue);
+        if (!isValidRoomCode(normalizedCode)) {
+            setError('Enter a valid 12-character room code');
+        } else {
+            navigate(`/room/${normalizedCode}`);
         }
     }
-
-    async function GetName(){
-        const res = await fetch("https://anon-1rcv.onrender.com/api/create-room")
-        if(!res.ok){
-            setError("Sorry backend down!")
-        }else{
-            const data = await res.json();
-            setName(data.username)
-            localStorage.setItem('username',data.username);
-        }
-    }
-
-    useEffect(()=>{
-        GetName();
-    },[])
 
     return(
         <div className={styles.join}>
@@ -49,14 +32,29 @@ export function Join(){
                     </div>
                     <p className={styles.para}>Enter the Code to connect</p>
                     <FaUser className={styles.ic2} />
-                    <h5 className={styles.head2}>{name}</h5>
-                    <input className={styles.rnc} placeholder='-------' value={inputValue} onChange={handleChange}></input>
-                    <button className={styles.jn1} onClick={Submit}>Join this room</button>
-                    <button className={styles.cr1} onClick={()=>navigate('/create')}>Create a room</button>
+                    <form onSubmit={Submit}>
+                        <label className={styles.visuallyHidden} htmlFor="join-room-code">Room code</label>
+                        <input
+                            id="join-room-code"
+                            className={styles.rnc}
+                            placeholder="12-character code"
+                            maxLength={12}
+                            autoCapitalize="none"
+                            autoComplete="off"
+                            value={inputValue}
+                            onChange={(event) => {
+                                setInputValue(event.target.value);
+                                setError('');
+                            }}
+                            aria-invalid={Boolean(error)}
+                            aria-describedby={error ? 'join-room-error' : undefined}
+                        />
+                        {error && <div className={styles.error} id="join-room-error" role="alert">{error}</div>}
+                        <button className={styles.jn1} type="submit">Join this room</button>
+                    </form>
+                    <button className={styles.cr1} type="button" onClick={() => navigate('/create')}>Create a room</button>
                 </div>
             </div>
-
-            {error && <div className={styles.error}>{error}</div>}
 
             <div className={styles.right}>
                 <img src={icon} className={styles.image} alt="icon"></img>
