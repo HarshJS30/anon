@@ -2,7 +2,7 @@ import styles from './FakeFilm.module.css';
 
 // A still from a film that doesn't exist ("Last Light on Kestrel Bay"),
 // drawn in SVG so the hero has a bright, original cover with no licensing.
-export function FakeFilm() {
+export function FakeFilm({ caption = true }) {
     return (
         <div className={styles.film} aria-hidden="true">
             <svg className={styles.scene} viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice">
@@ -71,7 +71,7 @@ export function FakeFilm() {
                     <path d="M220 231 h12 l3 16 h-17z" />
                 </g>
             </svg>
-            <span className={styles.caption}>— You came back for the ending?</span>
+            {caption && <span className={styles.caption}>— You came back for the ending?</span>}
             <span className={styles.titleCard}>
                 <em>Last Light on</em>
                 <strong>Kestrel Bay</strong>
