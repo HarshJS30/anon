@@ -82,6 +82,8 @@ node run.js --rooms 25 --users 20        # one stage against http://localhost:80
 | `TOXICITY_URL`, `TOXICITY_TIMEOUT_MS` | backend | Classifier endpoint and timeout (default 400 ms) |
 | `TOXICITY_FAILURE_POLICY` | backend | `fail_open` (default) or `fail_closed` |
 | `TOXICITY_DISABLED` | backend | `true` skips the classifier; PII masking still runs |
+| `RECONNECT_GRACE_MS` | backend | How long a dropped user keeps their alias and the remote (default 15000) |
+| `CLEANUP_WORKER` | backend | `false` turns off the BullMQ worker; Redis key expiry still removes empty rooms |
 | `VITE_API_URL`, `VITE_SOCKET_URL` | frontend | Backend origin |
 
 `GET /health` checks that the backend can reach Redis.
@@ -96,7 +98,13 @@ GitHub Actions runs on every push and pull request: backend tests, frontend lint
 
 ## Deployment
 
-The frontend is a static Vite build on Vercel. The backend runs on Render as a long-lived Node process, because Socket.IO and the BullMQ worker can't run as serverless functions. To run more than one backend instance, point them all at the same `REDIS_URL`.
+`vercel.json` deploys the repo as one Vercel project with two services on one domain. `/api/*`, `/socket.io/*` and `/health` route to the backend; everything else goes to the frontend, so the client defaults to same-origin URLs in production. The backend entry is `backend/server.js`, which exports the HTTP server for Vercel's WebSocket support on Fluid compute.
+
+Serverless WebSockets close when a function reaches its maximum duration (300 s on Hobby), so the app treats reconnects as routine. Each join returns a session token, and a reconnect that presents it gets the same alias back. A host who drops keeps the remote for `RECONNECT_GRACE_MS` without the video pausing, and "X left" is only posted if they don't return in time. A long-running queue consumer can't run there either, so the BullMQ worker is off and Redis key expiry removes empty rooms after ten minutes.
+
+Set `REDIS_URL` and `TOXICITY_DISABLED=true` in the Vercel project. The classifier isn't deployed there.
+
+For a long-lived host (Render, a VM, or `docker compose`), run `node index.js` instead. That process also runs the BullMQ worker and listens on `PORT`.
 
 ## Privacy
 

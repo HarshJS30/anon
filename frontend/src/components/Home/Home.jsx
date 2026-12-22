@@ -6,8 +6,8 @@ import { WATCH_LIBRARY } from '../../watch/library';
 import { Mascot } from '../Mascot/Mascot';
 import { FakeFilm } from './FakeFilm';
 import styles from './Home.module.css';
+import { API_URL } from '../../config';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 const facts = [
     ['Accounts', 'none'],

@@ -39,15 +39,19 @@ local function live_position(state, now)
 end
 `;
 
-const JOIN_ROOM_SCRIPT = `
+const JOIN_ROOM_SCRIPT = `${LUA_NOW_MS}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return false end
 local room = cjson.decode(raw)
-local sequence = redis.call('INCR', KEYS[3])
-local names = cjson.decode(ARGV[2])
-local index = ((sequence - 1) % #names) + 1
-local alias = names[index]
-if sequence > #names then alias = alias .. sequence end
+local alias = redis.call('GET', KEYS[7])
+if not alias then
+  local sequence = redis.call('INCR', KEYS[3])
+  local names = cjson.decode(ARGV[2])
+  local index = ((sequence - 1) % #names) + 1
+  alias = names[index]
+  if sequence > #names then alias = alias .. sequence end
+end
+redis.call('SET', KEYS[7], alias, 'EX', ARGV[3])
 redis.call('HSET', KEYS[2], ARGV[1], alias)
 room.everJoined = true
 room.emptyToken = cjson.null
@@ -58,8 +62,15 @@ redis.call('EXPIRE', KEYS[4], ARGV[3])
 redis.call('SADD', KEYS[5], ARGV[4])
 redis.call('EXPIRE', KEYS[5], ARGV[3])
 local host = redis.call('HGET', KEYS[6], 'host')
-if not host or redis.call('HEXISTS', KEYS[2], host) == 0 then
+local away = redis.call('HGET', KEYS[6], 'away')
+local waiting = away and now_ms() <= tonumber(redis.call('HGET', KEYS[6], 'awayUntil') or '0')
+if waiting and away == alias then
+  -- The host dropped and came back within the grace period: give the remote back.
   redis.call('HSET', KEYS[6], 'host', ARGV[1])
+  redis.call('HDEL', KEYS[6], 'away', 'awayUntil')
+elseif (not host or redis.call('HEXISTS', KEYS[2], host) == 0) and not waiting then
+  redis.call('HSET', KEYS[6], 'host', ARGV[1])
+  redis.call('HDEL', KEYS[6], 'away', 'awayUntil')
 end
 redis.call('EXPIRE', KEYS[6], ARGV[3])
 return alias
@@ -115,8 +126,12 @@ return counts
 `;
 
 const REMOVE_PARTICIPANT_SCRIPT = `${LUA_NOW_MS}
+local leaving = redis.call('HGET', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
-if redis.call('HGET', KEYS[7], 'host') == ARGV[1] then
+local grace = tonumber(ARGV[5] or '0')
+if leaving and grace > 0 and redis.call('HGET', KEYS[7], 'host') == ARGV[1] then
+  redis.call('HSET', KEYS[7], 'away', leaving, 'awayUntil', now_ms() + grace)
+elseif redis.call('HGET', KEYS[7], 'host') == ARGV[1] then
   local remaining = redis.call('HKEYS', KEYS[2])
   if #remaining > 0 then
     redis.call('HSET', KEYS[7], 'host', remaining[1])
@@ -152,6 +167,34 @@ if #users == 0 then
   end
 end
 return users
+`;
+
+const SETTLE_HOST_SCRIPT = `${LUA_NOW_MS}
+local away = redis.call('HGET', KEYS[1], 'away')
+if not away then return 0 end
+local now = now_ms()
+if now <= tonumber(redis.call('HGET', KEYS[1], 'awayUntil') or '0') then return 0 end
+redis.call('HDEL', KEYS[1], 'away', 'awayUntil')
+local host = redis.call('HGET', KEYS[1], 'host')
+if host and redis.call('HEXISTS', KEYS[2], host) == 1 then return 0 end
+local remaining = redis.call('HKEYS', KEYS[2])
+if #remaining > 0 then
+  redis.call('HSET', KEYS[1], 'host', remaining[1])
+else
+  redis.call('HDEL', KEYS[1], 'host')
+end
+local raw = redis.call('HGET', KEYS[1], 'state')
+if raw then
+  local state = cjson.decode(raw)
+  if has_source(state) and not state.paused then
+    state.position = live_position(state, now)
+    state.paused = true
+    state.updatedAt = now
+    state.rev = state.rev + 1
+    redis.call('HSET', KEYS[1], 'state', cjson.encode(state))
+  end
+end
+return 1
 `;
 
 const REMOVE_EMPTY_ROOM_SCRIPT = `
@@ -216,6 +259,7 @@ const GET_PLAYBACK_SCRIPT = `
 local host = redis.call('HGET', KEYS[1], 'host')
 local alias = ''
 if host then alias = redis.call('HGET', KEYS[2], host) or '' end
+if alias == '' then alias = redis.call('HGET', KEYS[1], 'away') or '' end
 return {redis.call('HGET', KEYS[1], 'state') or '', alias}
 `;
 
@@ -254,7 +298,12 @@ function keysForRoom(code) {
     messages: `${root}:messages`,
     reactions: `${root}:reactions`,
     watch: `${root}:watch`,
+    session: (token) => `${root}:session:${token}`,
   };
+}
+
+function validSessionToken(value) {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 }
 
 function makeEmptyToken() {
@@ -275,6 +324,8 @@ class RedisRoomStore {
       const room = { createdAt: Date.now(), everJoined: false, emptyToken };
       const created = await this.redis.set(keys.room, JSON.stringify(room), { NX: true, EX: EMPTY_ROOM_TTL_SECONDS });
       if (created !== 'OK') continue;
+      // Without a queue (serverless), the EX above still removes an unjoined room.
+      if (!this.cleanupQueue) return code;
       try {
         await this.cleanupQueue.add('remove-empty-room', { roomCode: code, emptyToken }, {
           delay: EMPTY_ROOM_TTL_SECONDS * 1000,
@@ -296,13 +347,21 @@ class RedisRoomStore {
     return raw ? JSON.parse(raw) : null;
   }
 
-  async joinRoom(code, socketId) {
+  // A session token lets a reconnecting socket keep its alias (and the remote).
+  async joinRoom(code, socketId, sessionToken) {
     const keys = keysForRoom(code);
+    const token = validSessionToken(sessionToken) ? sessionToken : randomBytes(16).toString('hex');
     const alias = await this.redis.eval(JOIN_ROOM_SCRIPT, {
-      keys: [keys.room, keys.participants, keys.aliasSequence, keys.messages, LIVE_ROOMS_KEY, keys.watch],
+      keys: [keys.room, keys.participants, keys.aliasSequence, keys.messages, LIVE_ROOMS_KEY, keys.watch, keys.session(token)],
       arguments: [socketId, JSON.stringify(userNames), String(ROOM_TTL_SECONDS), code],
     });
-    return alias || null;
+    return alias ? { alias, sessionToken: token } : null;
+  }
+
+  // Hands the remote on once a disconnected host's grace period has passed.
+  async settleHost(code) {
+    const keys = keysForRoom(code);
+    return Number(await this.redis.eval(SETTLE_HOST_SCRIPT, { keys: [keys.watch, keys.participants] })) === 1;
   }
 
   async getParticipants(code) {
@@ -415,15 +474,15 @@ class RedisRoomStore {
     return { bucketSeconds: MOMENT_BUCKET_SECONDS, counts };
   }
 
-  async removeParticipant(code, socketId) {
+  async removeParticipant(code, socketId, { graceMs = 0 } = {}) {
     const keys = keysForRoom(code);
     const emptyToken = makeEmptyToken();
     const users = await this.redis.eval(REMOVE_PARTICIPANT_SCRIPT, {
       keys: [keys.room, keys.participants, keys.messages, keys.aliasSequence, keys.reactions, LIVE_ROOMS_KEY, keys.watch],
-      arguments: [socketId, emptyToken, String(EMPTY_ROOM_TTL_SECONDS), code],
+      arguments: [socketId, emptyToken, String(EMPTY_ROOM_TTL_SECONDS), code, String(Math.max(0, Math.floor(graceMs)))],
     });
     if (!users) return [];
-    if (users.length === 0) {
+    if (users.length === 0 && this.cleanupQueue) {
       await this.cleanupQueue.add('remove-empty-room', { roomCode: code, emptyToken }, {
         delay: EMPTY_ROOM_TTL_SECONDS * 1000,
         jobId: `room-${code}-${emptyToken}`,
@@ -444,6 +503,7 @@ class RedisRoomStore {
 }
 
 module.exports = {
+  SETTLE_HOST_SCRIPT,
   ADD_REACTION_SCRIPT,
   GET_PLAYBACK_SCRIPT,
   MAX_PLAYBACK_SECONDS,

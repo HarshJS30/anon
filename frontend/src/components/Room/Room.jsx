@@ -52,10 +52,21 @@ export function Room() {
         setError('');
         setSlowModeNotice('');
         setModerationNotice('');
+        // The session token lets a reconnect keep the same alias and the remote.
+        // Serverless hosts cut WebSockets every few minutes, so rejoin on every connect.
+        const tokenKey = `anon:session:${code}`;
+        const join = () => socket.emit('join-room', {
+            roomCode: code,
+            sessionToken: sessionStorage.getItem(tokenKey) ?? undefined,
+        });
         if (!socket.connected) socket.connect();
-        socket.emit('join-room', { roomCode: code });
+        join();
 
-        socket.on('joined-room', (data) => setUsername(data.username));
+        socket.on('connect', join);
+        socket.on('joined-room', (data) => {
+            setUsername(data.username);
+            if (data.sessionToken) sessionStorage.setItem(tokenKey, data.sessionToken);
+        });
         socket.on('previous-messages', (history) => setMessages((current) => {
             const byMessage = new Map([...history, ...current].map((message) => [
                 `${message.timeStamp}:${message.username}:${message.text}`,
@@ -69,7 +80,8 @@ export function Room() {
             { username: 'System', text: `${data.username} left the room` },
         ]));
         socket.on('error', (data) => setError(data.message));
-        socket.on('total-participants', setParticipants);
+        // A reconnecting user can briefly appear twice (old and new socket).
+        socket.on('total-participants', (list) => setParticipants([...new Set(list)]));
         socket.on('viewer-count', setViewerCount);
         socket.on('playback-state', (data) => {
             if (data.roomCode === code) setPlayback({ state: data.state, host: data.host });
@@ -85,6 +97,7 @@ export function Room() {
         });
 
         return () => {
+            socket.off('connect', join);
             socket.off('message');
             socket.off('joined-room');
             socket.off('previous-messages');

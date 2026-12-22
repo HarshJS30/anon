@@ -78,8 +78,9 @@ function fakeStore() {
       room.participants.set(id, alias);
       const entry = watchFor(code);
       if (!entry.host || !room.participants.has(entry.host)) entry.host = id;
-      return alias;
+      return { alias, sessionToken: `token-${alias}` };
     },
+    async settleHost() { return false; },
     async getParticipants(code) { return [...rooms.get(code).participants.values()]; },
     async getHistory(code) { return rooms.get(code).messages; },
     async reserveMessageSlot(code, id) {
@@ -279,7 +280,7 @@ test('first joiner hosts the watch party and only the host can control playback'
 test('host can pass the remote, and the remote moves on when the host leaves', async () => {
   const io = fakeIo();
   const store = fakeStore();
-  const stop = attachSocketHandlers(io, store);
+  const stop = attachSocketHandlers(io, store, { reconnectGraceMs: 0 });
   const first = io.connect('first');
   first.trigger('join-room', { roomCode: '123456789abc' });
   await flush();

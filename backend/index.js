@@ -12,9 +12,14 @@ const { moderateMessage } = require('./moderation');
 
 const QUEUE_NAME = 'anon-room-cleanup';
 const MAX_MESSAGE_LENGTH = 2000;
+// How long a dropped socket may take to reconnect before it counts as gone.
+// Serverless WebSockets are cut at the function's max duration, so this matters.
+const DEFAULT_RECONNECT_GRACE_MS = 15000;
+const SETTLE_CHECK_INTERVAL_MS = 5000;
 
 function validJoinPayload(data) {
-  return data !== null && typeof data === 'object' && !Array.isArray(data) && validRoomCode(data.roomCode);
+  return data !== null && typeof data === 'object' && !Array.isArray(data) && validRoomCode(data.roomCode)
+    && (data.sessionToken === undefined || typeof data.sessionToken === 'string');
 }
 
 function validMessagePayload(data) {
@@ -64,7 +69,10 @@ function emitError(socket, message) {
 function attachSocketHandlers(io, store, {
   reactionBatchIntervalMs = 1000,
   moderate = moderateMessage,
+  reconnectGraceMs = Number(process.env.RECONNECT_GRACE_MS ?? DEFAULT_RECONNECT_GRACE_MS),
 } = {}) {
+  const lastSettleCheck = new Map();
+  const pendingDepartures = new Map();
   const pendingReactionRooms = new Set();
   const flushTimer = setInterval(() => {
     for (const roomCode of [...pendingReactionRooms]) {
@@ -84,11 +92,26 @@ function attachSocketHandlers(io, store, {
 
   function emitAudience(roomCode, participants) {
     io.to(roomCode).emit('total-participants', participants);
-    io.to(roomCode).emit('viewer-count', participants.length);
+    io.to(roomCode).emit('viewer-count', new Set(participants).size);
   }
 
   async function broadcastPlayback(roomCode) {
     io.to(roomCode).emit('playback-state', { roomCode, ...await store.getPlayback(roomCode) });
+  }
+
+  // Hand the remote on if its holder dropped and didn't come back in time.
+  // Runs on a timer after a disconnect and, as a backstop in case that
+  // instance is gone, whenever anyone in the room syncs their clock.
+  async function settleHost(roomCode) {
+    if (await store.settleHost(roomCode)) await broadcastPlayback(roomCode);
+  }
+
+  function settleHostSoon(roomCode) {
+    const now = Date.now();
+    if (now - (lastSettleCheck.get(roomCode) ?? 0) < SETTLE_CHECK_INTERVAL_MS) return;
+    lastSettleCheck.set(roomCode, now);
+    if (lastSettleCheck.size > 10000) lastSettleCheck.clear();
+    settleHost(roomCode).catch(() => {});
   }
 
   io.on('connection', (socket) => {
@@ -104,12 +127,33 @@ function attachSocketHandlers(io, store, {
       socket.currentRoom = null;
       socket.username = null;
       socket.leave(roomCode);
-      const participants = await store.removeParticipant(roomCode, socket.id);
+      const participants = await store.removeParticipant(roomCode, socket.id, { graceMs: reconnectGraceMs });
       emitAudience(roomCode, participants);
-      if (participants.length > 0) {
-        io.to(roomCode).emit('user-left', { username });
-        await broadcastPlayback(roomCode);
+      if (reconnectGraceMs <= 0) {
+        if (participants.length > 0) {
+          io.to(roomCode).emit('user-left', { username });
+          await broadcastPlayback(roomCode);
+        }
+        return;
       }
+      // Wait out the grace period: a reconnect keeps the alias, so only
+      // announce the departure if they really left. If the same alias drops
+      // again in the meantime, only the latest departure is announced.
+      const departureKey = `${roomCode}:${username}`;
+      const departure = Symbol(departureKey);
+      pendingDepartures.set(departureKey, departure);
+      const timer = setTimeout(() => {
+        void (async () => {
+          const latest = pendingDepartures.get(departureKey) === departure;
+          if (latest) pendingDepartures.delete(departureKey);
+          const current = await store.getParticipants(roomCode);
+          if (latest && current.length > 0 && !current.includes(username)) {
+            io.to(roomCode).emit('user-left', { username });
+          }
+          await settleHost(roomCode);
+        })().catch(() => {});
+      }, reconnectGraceMs + 250);
+      timer.unref?.();
     }
 
     socket.on('join-room', (data) => {
@@ -123,12 +167,13 @@ function attachSocketHandlers(io, store, {
           }
 
           await leaveCurrentRoom();
-          const username = await store.joinRoom(data.roomCode, socket.id);
-          if (!username) return emitError(socket, 'Room not found');
+          const joined = await store.joinRoom(data.roomCode, socket.id, data.sessionToken);
+          if (!joined) return emitError(socket, 'Room not found');
+          const username = joined.alias;
           socket.username = username;
           socket.currentRoom = data.roomCode;
           socket.join(data.roomCode);
-          socket.emit('joined-room', { username });
+          socket.emit('joined-room', { username, sessionToken: joined.sessionToken });
           socket.emit('previous-messages', await store.getHistory(data.roomCode));
           socket.emit('moments', { roomCode: data.roomCode, ...await store.getMoments(data.roomCode) });
           emitAudience(data.roomCode, await store.getParticipants(data.roomCode));
@@ -182,6 +227,7 @@ function attachSocketHandlers(io, store, {
 
     socket.on('time-sync', (ack) => {
       if (typeof ack !== 'function') return;
+      if (socket.currentRoom && reconnectGraceMs > 0) settleHostSoon(socket.currentRoom);
       store.serverTime().then((now) => ack(now), () => ack(null));
     });
 
@@ -232,7 +278,7 @@ function createApp({ io, store, app = express() }) {
   app.use(express.json({ limit: '16kb' }));
   app.use(cors({ origin: process.env.CLIENT_ORIGIN || '*' }));
   app.get('/', (req, res) => res.send('Anon chat server is running'));
-  app.get('/health', async (req, res) => {
+  app.get(['/health', '/api/health'], async (req, res) => {
     try {
       await store.serverTime();
       res.json({ status: 'ok' });
@@ -274,24 +320,34 @@ function bullConnectionFromUrl(redisUrl) {
   return connection;
 }
 
-async function startServer({ redisUrl = process.env.REDIS_URL, port = Number(process.env.PORT) || 3000 } = {}) {
+// Builds the HTTP + Socket.IO server without listening. Redis connects in the
+// background; requests and sockets wait for it. The BullMQ cleanup worker is
+// optional: serverless hosts can't run a long-lived consumer, and Redis key
+// expiry removes empty rooms on its own.
+function createServerStack({ redisUrl = process.env.REDIS_URL, cleanupWorker = true } = {}) {
   if (!redisUrl) throw new Error('REDIS_URL is required');
-  const bullConnection = bullConnectionFromUrl(redisUrl);
   const redis = createClient({ url: redisUrl });
   const pubClient = redis.duplicate();
   const subClient = redis.duplicate();
   for (const client of [redis, pubClient, subClient]) {
     client.on('error', () => console.error('Redis connection error'));
   }
-  await Promise.all([redis.connect(), pubClient.connect(), subClient.connect()]);
+  const ready = Promise.all([redis.connect(), pubClient.connect(), subClient.connect()]);
+  ready.catch(() => console.error('Redis connection failed; check REDIS_URL'));
 
-  const cleanupQueue = new Queue(QUEUE_NAME, { connection: bullConnection });
-  const store = new RedisRoomStore(redis, cleanupQueue);
-  const worker = new Worker(QUEUE_NAME, async (job) => {
-    if (job.name !== 'remove-empty-room' || !validRoomCode(job.data.roomCode) || typeof job.data.emptyToken !== 'string') return;
-    await store.removeIfStillEmpty(job.data.roomCode, job.data.emptyToken);
-  }, { connection: bullConnection });
-  worker.on('error', () => console.error('Room cleanup worker error'));
+  let cleanupQueue = null;
+  let worker = null;
+  const store = new RedisRoomStore(redis, null);
+  if (cleanupWorker) {
+    const bullConnection = bullConnectionFromUrl(redisUrl);
+    cleanupQueue = new Queue(QUEUE_NAME, { connection: bullConnection });
+    store.cleanupQueue = cleanupQueue;
+    worker = new Worker(QUEUE_NAME, async (job) => {
+      if (job.name !== 'remove-empty-room' || !validRoomCode(job.data.roomCode) || typeof job.data.emptyToken !== 'string') return;
+      await store.removeIfStillEmpty(job.data.roomCode, job.data.emptyToken);
+    }, { connection: bullConnection });
+    worker.on('error', () => console.error('Room cleanup worker error'));
+  }
 
   const app = express();
   const server = createServer(app);
@@ -299,21 +355,28 @@ async function startServer({ redisUrl = process.env.REDIS_URL, port = Number(pro
     cors: { origin: process.env.CLIENT_ORIGIN || '*', methods: ['GET', 'POST'] },
   });
   io.adapter(createAdapter(pubClient, subClient));
+  app.use((req, res, next) => { ready.then(() => next(), () => res.status(503).json({ error: 'Redis unavailable' })); });
+  io.use((socket, next) => { ready.then(() => next(), () => next(new Error('Redis unavailable'))); });
   createApp({ io, store, app });
-
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, resolve);
-  });
-  console.log(`Server listening on port ${port}`);
 
   async function close() {
     app.locals.stopSocketHandlers?.();
     await new Promise((resolve) => io.close(resolve));
-    await Promise.allSettled([worker.close(), cleanupQueue.close()]);
+    await Promise.allSettled([worker?.close(), cleanupQueue?.close()]);
     await Promise.allSettled([redis.quit(), pubClient.quit(), subClient.quit()]);
   }
-  return { server, io, redis, pubClient, subClient, cleanupQueue, worker, close };
+  return { server, io, app, store, redis, pubClient, subClient, cleanupQueue, worker, ready, close };
+}
+
+async function startServer({ redisUrl = process.env.REDIS_URL, port = Number(process.env.PORT) || 3000 } = {}) {
+  const stack = createServerStack({ redisUrl, cleanupWorker: process.env.CLEANUP_WORKER !== 'false' });
+  await stack.ready;
+  await new Promise((resolve, reject) => {
+    stack.server.once('error', reject);
+    stack.server.listen(port, resolve);
+  });
+  console.log(`Server listening on port ${port}`);
+  return stack;
 }
 
 if (require.main === module) {
@@ -331,6 +394,7 @@ module.exports = {
   attachSocketHandlers,
   bullConnectionFromUrl,
   createApp,
+  createServerStack,
   startServer,
   validJoinPayload,
   validMessagePayload,

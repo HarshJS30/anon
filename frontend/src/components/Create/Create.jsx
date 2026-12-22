@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Copy, RefreshCw } from 'lucide-react';
 import { PageHeader } from '../PageHeader/PageHeader';
 import styles from './Create.module.css';
+import { API_URL } from '../../config';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 function chunk(code) {
     return code.match(/.{1,4}/g)?.join(' ') ?? code;
